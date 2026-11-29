@@ -128,7 +128,9 @@ sein 12-Sekunden-Limit.
 Der [Patch](monitoring-recovery.patch) baut auf dem bisherigen
 M650-Patchstand auf. Der Collector wiederholt einen Schreibdurchlauf
 nach `SQLITE_BUSY` oder `SQLITE_LOCKED` nach fünf Sekunden. Bereits
-committete Importe bleiben erhalten. Andere Prozessfehler erreichen
+committete Importe bleiben erhalten. Bei einer Sperre zwischen
+Segmentcommit und Exportquittung wird der Import idempotent
+wiederholt und die Quittung nachgetragen. Andere Prozessfehler erreichen
 weiter den Windows Task Scheduler. Der Installer setzt für den
 Collector drei Wiederanlaufversuche im Ein-Minuten-Abstand.
 [Microsoft-Dokumentation zur Windows-Aufgabeneinstellung](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset?view=windowsserver2025-ps)

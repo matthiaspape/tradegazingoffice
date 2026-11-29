@@ -9,7 +9,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from fleet_desk import __main__ as cli, projection
+from fleet_desk import retention
 from fleet_desk.collector import Service
+from fleet_desk.vendor.telemetry import encode_records, segment_header
 
 
 class MonitoringRecovery(unittest.TestCase):
@@ -20,7 +22,7 @@ class MonitoringRecovery(unittest.TestCase):
         self.database = root / 'history.sqlite'
         exports = root / 'exports'
         exports.mkdir()
-        self.config = dict(database=str(self.database), fresh_seconds=600, sources=[
+        self.config = dict(database=str(self.database), fresh_seconds=600, max_database_bytes=128 * 1024**2, sources=[
             dict(source_id='nova', export_root=str(exports), account_key='demo',
                  environment='DEMO', deployment_id='test', terminal_id='terminal')])
         self.service = Service(self.config)
@@ -72,6 +74,41 @@ class MonitoringRecovery(unittest.TestCase):
         with self.assertRaises(sqlite3.OperationalError) as exc:
             self.run_main('collect', Mock())
         self.assertEqual(exc.exception.sqlite_errorcode, sqlite3.SQLITE_ERROR)
+
+    def test_lock_after_segment_commit_is_retried_without_duplicate_or_lost_acknowledgement(self):
+        exports = Path(self.config['sources'][0]['export_root'])
+        stamp = '2026-11-29T00:00:00Z'
+        records = [dict(schema_version='fleet-monitoring/1.2', record_type='account_snapshot',
+                        record_id='account-1', source_id='nova', session_id='session', stream_id='events',
+                        sequence='1', account_key='demo', environment='DEMO', deployment_id='test',
+                        observed_at_utc=stamp, published_at_utc=stamp, quality={}, payload=dict(equity='102'))]
+        filename = 'first.ndjson'
+        (exports / filename).write_bytes(encode_records(records))
+        (exports / 'first.ready.json').write_text(json.dumps(segment_header(records, filename)))
+        db = self.service.collector.db
+        db.execute('PRAGMA busy_timeout=0')
+        remember = retention.remember_export
+
+        def lock_acknowledgement(*args):
+            with closing(sqlite3.connect(self.database)) as blocker:
+                blocker.execute('BEGIN IMMEDIATE')
+                return remember(*args)
+
+        with patch.object(retention, 'remember_export', side_effect=lock_acknowledgement):
+            with self.assertRaises(sqlite3.OperationalError) as exc:
+                self.service.poll()
+        self.assertEqual(exc.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM originals').fetchone(), (1,))
+        self.assertEqual(db.execute('SELECT status FROM office_source_state').fetchall(), [])
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM office_imports').fetchone(), (0,))
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM office_export_files').fetchone(), (0,))
+
+        result, = self.service.poll()
+        self.assertEqual((result['status'], result['imported']), ('IMPORTED', 0))
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM originals').fetchone(), (1,))
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM office_export_files').fetchone(), (1,))
+        self.assertEqual(db.execute('SELECT status FROM office_imports').fetchall(), [('IMPORTED',)])
+        self.assertEqual(db.execute('SELECT status FROM office_source_state').fetchall(), [('AVAILABLE',)])
 
     def test_current_on_existing_archive_preserves_evidence_and_uses_indexes(self):
         now = datetime(2026, 11, 29, tzinfo=timezone.utc)

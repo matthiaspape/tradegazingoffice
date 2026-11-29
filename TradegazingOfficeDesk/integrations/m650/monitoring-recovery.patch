@@ -1,8 +1,8 @@
 diff --git a/fleet_desk/__main__.py b/fleet_desk/__main__.py
-index 5e64656..2c2da52 100644
+index 5e64656..bfa1276 100644
 --- a/fleet_desk/__main__.py
 +++ b/fleet_desk/__main__.py
-@@ -4,6 +4,8 @@ import json
+@@ -4,10 +4,12 @@ import json
  import os
  from pathlib import Path
  import secrets
@@ -11,7 +11,12 @@ index 5e64656..2c2da52 100644
  import threading
  import time
  from .config import load
-@@ -80,7 +82,17 @@ def main():
+-from .collector import Service
++from .collector import Service, sqlite_contended
+ from .health import Store, WindowsProbe
+ from .server import server
+ from .daily_log import install as install_log
+@@ -80,7 +82,16 @@ def main():
              thread.start()
          try:
              while True:
@@ -19,8 +24,7 @@ index 5e64656..2c2da52 100644
 +                try:
 +                    result = service.poll()
 +                except sqlite3.OperationalError as error:
-+                    primary_code = getattr(error, 'sqlite_errorcode', 0) & 0xff
-+                    if args.command != 'collect' or primary_code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
++                    if args.command != 'collect' or not sqlite_contended(error):
 +                        raise
 +                    service.collector.db.rollback()
 +                    print(f'Collector SQLite contention: {error.sqlite_errorname}. Retrying the poll.',
@@ -31,10 +35,22 @@ index 5e64656..2c2da52 100644
                      print(json.dumps(result))
                      break
 diff --git a/fleet_desk/collector.py b/fleet_desk/collector.py
-index c535303..0a51cb2 100644
+index c535303..8005c23 100644
 --- a/fleet_desk/collector.py
 +++ b/fleet_desk/collector.py
-@@ -34,8 +34,8 @@ class Service:
+@@ -12,6 +12,11 @@ def utc_now():
+     return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
++def sqlite_contended(error):
++    return (isinstance(error, sqlite3.OperationalError)
++            and (getattr(error, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
++
++
+ class Service:
+     def __init__(self, config):
+         self.config = config
+@@ -34,8 +39,8 @@ class Service:
          results = []
          db = self.collector.db
          if self.config.get('retention') and time.monotonic() >= self.next_cleanup:
@@ -44,6 +60,15 @@ index c535303..0a51cb2 100644
              print(json.dumps(dict(operation='retention', **outcome)), flush=True)
          for source in self.config['sources']:
              sid = source['source_id']
+@@ -68,6 +73,8 @@ class Service:
+                     if imported_count >= 128:
+                         break
+             except (OSError, sqlite3.Error) as error:
++                if sqlite_contended(error):
++                    raise
+                 status, reason = 'UNAVAILABLE', type(error).__name__
+             with db:
+                 db.execute('INSERT OR REPLACE INTO office_source_state VALUES(?,?,?,?)',
 diff --git a/fleet_desk/projection.py b/fleet_desk/projection.py
 index 99e95a1..b31c347 100644
 --- a/fleet_desk/projection.py
