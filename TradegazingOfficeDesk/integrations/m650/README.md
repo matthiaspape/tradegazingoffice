@@ -181,3 +181,15 @@ Bei einer fehlgeschlagenen Aktivierung die bisherigen Python-Dateien
 einschließlich Launcher und die gesicherten Collector-Aufgabeneinstellungen vor dem Wiederanlauf
 zurücksetzen. Die zusätzlichen Indizes sind mit dem bisherigen Reader
 kompatibel. Sie enthalten keine eigenen fachlichen Daten.
+
+Am 29.11.2026 wurde Commit `10c9747` nach ausdrücklicher Nutzerfreigabe
+in einzeln rücksetzbaren Schritten aktiviert. Der Collector startete
+um 15:19:20 MEZ, die drei Indizes lagen vor dem Reader-Start um
+15:19:30 MEZ vor. Der erste native Flottenabruf dauerte 1,36 Sekunden.
+Um 15:19:52 MEZ meldete Fleet Control VPS-Health, NOVA und Aurora als
+aktuell. Der unabhängige Review R3 bestand C1 bis C4. Die
+Gesamtentscheidung blieb wegen des automatischen Rollbackpfads
+CHANGES_REQUESTED (OFFICE-BUG-0051, MITTEL). Die Rücksetzdateien und
+die vorherige Collector-Aufgabenregistrierung liegen im Windows-Staging
+unter `office-m26-10c9747-20261129T141749Z/rollback`.
+[Office-Mission 26](http://127.0.0.1:43120/missions/6b3ea735-0ae2-4d35-93db-90040e4d95c6)
