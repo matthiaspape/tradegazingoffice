@@ -107,14 +107,26 @@ index e9ce61e..66802be 100644
  def remember_export(db, source, receipt, header, stat):
      if receipt['status'] != 'IMPORTED':
 diff --git a/scripts/install_windows.ps1 b/scripts/install_windows.ps1
-index 40c5e2f..902211d 100644
+index 40c5e2f..6736d8f 100644
 --- a/scripts/install_windows.ps1
 +++ b/scripts/install_windows.ps1
-@@ -65,12 +65,14 @@ foreach($item in @(@{role='collector';args=$collectArgs},@{role='reader';args=$r
-     $wrapper="@echo off`r`ncd /d $Root\app`r`n$python -u -m fleet_desk $($item.args)`r`n"
-     [IO.File]::WriteAllText("$Root\app\run-$($item.role).cmd",$wrapper,$utf8)
- }
+@@ -58,19 +58,20 @@ Path(r'$Root\private\owner\mac-device-token.txt').write_text(credentials(c,'matt
+ [IO.File]::WriteAllText("$Root\staging\bootstrap.py",$bootstrap,$utf8)
+ & $python "$Root\staging\bootstrap.py"
+ if($LASTEXITCODE -ne 0){throw 'Application bootstrap failed'}
+-$collectArgs="--config $Root\private\collector.json collect"
+ $readArgs="--config $Root\private\collector.json serve --host 127.0.0.1 --port 8765"
+-# The wrappers only redirect application output; Task Scheduler owns the lifetime.
+-foreach($item in @(@{role='collector';args=$collectArgs},@{role='reader';args=$readArgs})){
+-    $wrapper="@echo off`r`ncd /d $Root\app`r`n$python -u -m fleet_desk $($item.args)`r`n"
+-    [IO.File]::WriteAllText("$Root\app\run-$($item.role).cmd",$wrapper,$utf8)
+-}
 -$settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
++# Task Scheduler owns both launchers. The Collector launcher retries child process failures.
++$collectorLauncher=[IO.File]::ReadAllText("$Root\app\scripts\run-collector.cmd").Replace("`r`n","`n").Replace("`n","`r`n")
++[IO.File]::WriteAllText("$Root\app\run-collector.cmd",$collectorLauncher,$utf8)
++$wrapper="@echo off`r`ncd /d $Root\app`r`n$python -u -m fleet_desk $readArgs`r`n"
++[IO.File]::WriteAllText("$Root\app\run-reader.cmd",$wrapper,$utf8)
 +$readerSettings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
 +$collectorSettings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
  $trigger=New-ScheduledTaskTrigger -AtStartup
@@ -126,3 +138,19 @@ index 40c5e2f..902211d 100644
      Register-ScheduledTask -TaskName $item.name -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Mission 650: read-only Fleet Desk; no terminal control' | Out-Null
  }
  Start-ScheduledTask -TaskName $collectorTask
+diff --git a/scripts/run-collector.cmd b/scripts/run-collector.cmd
+new file mode 100644
+index 0000000..baa539d
+--- /dev/null
++++ b/scripts/run-collector.cmd
+@@ -0,0 +1,10 @@
++@echo off
++setlocal
++cd /d "%~dp0" || exit /b 1
++
++:collect
++"..\python\python.exe" -u -m fleet_desk --config "..\private\collector.json" collect
++if "%ERRORLEVEL%"=="0" exit /b 0
++"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 60"
++if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
++goto collect

@@ -130,9 +130,12 @@ M650-Patchstand auf. Der Collector wiederholt einen Schreibdurchlauf
 nach `SQLITE_BUSY` oder `SQLITE_LOCKED` nach fünf Sekunden. Bereits
 committete Importe bleiben erhalten. Bei einer Sperre zwischen
 Segmentcommit und Exportquittung wird der Import idempotent
-wiederholt und die Quittung nachgetragen. Andere Prozessfehler erreichen
-weiter den Windows Task Scheduler. Der Installer setzt für den
-Collector drei Wiederanlaufversuche im Ein-Minuten-Abstand.
+wiederholt und die Quittung nachgetragen. Bei einem fehlerhaften
+Prozessende startet der Collector-Launcher den Prozess nach einer
+Minute erneut. Ein reguläres Prozessende beendet den Launcher.
+Der Installer setzt zusätzlich die Wiederanlaufeinstellungen für die
+Collector-Aufgabe. Im nativen VPS-Test reichten diese Einstellungen
+allein für einen Python-Exitcode 1 nicht aus.
 [Microsoft-Dokumentation zur Windows-Aufgabeneinstellung](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset?view=windowsserver2025-ps)
 
 Der Collector legt die SQLite-Indizes beim Start in einer Transaktion
@@ -153,8 +156,10 @@ pwsh -NoProfile -File /absoluter/pfad/test_collector_recovery.ps1
 ```
 
 Nach Betriebsfreigabe die vier aktualisierten Python-Dateien
-`__main__.py`, `collector.py`, `retention.py` und `projection.py` sowie
-die bisherige Aufgabenregistrierung vor Übernahme sichern.
+`__main__.py`, `collector.py`, `retention.py` und `projection.py`, den
+Collector-Launcher und die bisherige Aufgabenregistrierung vor Übernahme
+sichern. `scripts/run-collector.cmd` mit Windows-Zeilenenden als
+`C:\FleetDesk\app\run-collector.cmd` übernehmen.
 [`enable-collector-recovery.ps1`](enable-collector-recovery.ps1) aktualisiert
 am Windows-VPS die bestehende Collector-Aufgabe. Das Skript startet
 keine Aufgabe. Den Collector zuerst starten, damit er das vorhandene
