@@ -112,3 +112,54 @@ Der Hintergrundabruf wartet jetzt genau bis zur nächsten Fälligkeit
 (nach einem Fehlschlag 30 s). Jeder Fehlschlag steht mit Teil und Ursache,
 ohne Schlüssel, im datierten Reader-Log. Prüfen mit
 `PYTHONPATH="$PWD" python3 -B /absoluter/pfad/test_current_refresh.py`.
+
+## Collector-Wiederanlauf und schnelle aktuelle Flottenabfragen
+
+Office-Mission 26, OFFICE-BUG-0048 und OFFICE-BUG-0049. Der Collector
+brach beim Schreiben des Quellstatus mit einer SQLite-Sperre ab. Windows
+war für einen Neustart nach Fehlern nicht konfiguriert. Der
+Flottenleser nutzte bei vier Abfragen die Konto-ID aus dem
+Eindeutigkeitsindex und durchsuchte große Teile der Konto-Historie
+mehrmals. Auf dem VPS entfielen rund 2,21 von 2,28 Sekunden des
+Current-Abrufs bei normaler Last auf diese vier Abfragen. Bei der Störung
+wuchs die Zahl der Reader-Threads auf 332 und der Mac-Abruf erreichte
+sein 12-Sekunden-Limit.
+
+Der [Patch](monitoring-recovery.patch) baut auf dem bisherigen
+M650-Patchstand auf. Der Collector wiederholt einen Schreibdurchlauf
+nach `SQLITE_BUSY` oder `SQLITE_LOCKED` nach fünf Sekunden. Bereits
+committete Importe bleiben erhalten. Andere Prozessfehler erreichen
+weiter den Windows Task Scheduler. Der Installer setzt für den
+Collector drei Wiederanlaufversuche im Ein-Minuten-Abstand.
+[Microsoft-Dokumentation zur Windows-Aufgabeneinstellung](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset?view=windowsserver2025-ps)
+
+Der Collector legt die SQLite-Indizes beim Start in einer Transaktion
+auch für vorhandene Archive an. Sie beschleunigen die Suche nach
+Kontostand, zeitgleicher Aufnahme und Manifest. Der Reader verwendet
+für Pools, Varianten und Heartbeat einen Index auf der aktiven
+Quellsitzung und bildet die Hilfsmenge einmal je Konto. Im lokalen synthetischen Test mit
+120.000 Originalen und sechs parallelen Anfragen sank die längste
+Laufzeit von 3,88 auf 0,31 Sekunden. Vollständige Antworten waren identisch.
+
+Im gepatchten M650-Arbeitsordner
+
+```sh
+PYTHONPATH="$PWD" python3 -B /absoluter/pfad/test_monitoring_recovery.py -v
+PYTHONPATH="$PWD" python3 -B /absoluter/pfad/test_fleet_sync.py -v
+python3 -B -m unittest discover -s tests -p test_retention.py -v
+pwsh -NoProfile -File /absoluter/pfad/test_collector_recovery.ps1
+```
+
+Nach Betriebsfreigabe die vier aktualisierten Python-Dateien
+`__main__.py`, `collector.py`, `retention.py` und `projection.py` sowie
+die bisherige Aufgabenregistrierung vor Übernahme sichern.
+[`enable-collector-recovery.ps1`](enable-collector-recovery.ps1) aktualisiert
+am Windows-VPS die bestehende Collector-Aufgabe. Das Skript startet
+keine Aufgabe. Den Collector zuerst starten, damit er das vorhandene
+Archiv migriert. Anschließend den Reader mit der geänderten Projektion
+starten. Die reguläre Office-Übersicht liefert die Betriebsprobe.
+
+Bei einer fehlgeschlagenen Aktivierung die bisherigen Python-Dateien
+und die gesicherten Collector-Aufgabeneinstellungen vor dem Wiederanlauf
+zurücksetzen. Die zusätzlichen Indizes sind mit dem bisherigen Reader
+kompatibel. Sie enthalten keine eigenen fachlichen Daten.

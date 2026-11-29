@@ -1,0 +1,103 @@
+diff --git a/fleet_desk/__main__.py b/fleet_desk/__main__.py
+index 5e64656..2c2da52 100644
+--- a/fleet_desk/__main__.py
++++ b/fleet_desk/__main__.py
+@@ -4,6 +4,8 @@ import json
+ import os
+ from pathlib import Path
+ import secrets
++import sqlite3
++import sys
+ import threading
+ import time
+ from .config import load
+@@ -80,7 +82,17 @@ def main():
+             thread.start()
+         try:
+             while True:
+-                result = service.poll()
++                try:
++                    result = service.poll()
++                except sqlite3.OperationalError as error:
++                    primary_code = getattr(error, 'sqlite_errorcode', 0) & 0xff
++                    if args.command != 'collect' or primary_code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
++                        raise
++                    service.collector.db.rollback()
++                    print(f'Collector SQLite contention: {error.sqlite_errorname}. Retrying the poll.',
++                          file=sys.stderr, flush=True)
++                    stop.wait(5)
++                    continue
+                 if args.command == 'collect-once':
+                     print(json.dumps(result))
+                     break
+diff --git a/fleet_desk/collector.py b/fleet_desk/collector.py
+index c535303..0a51cb2 100644
+--- a/fleet_desk/collector.py
++++ b/fleet_desk/collector.py
+@@ -34,8 +34,8 @@ class Service:
+         results = []
+         db = self.collector.db
+         if self.config.get('retention') and time.monotonic() >= self.next_cleanup:
+-            self.next_cleanup = time.monotonic() + 86400
+             outcome = retention.cleanup(self.config, db)
++            self.next_cleanup = time.monotonic() + 86400
+             print(json.dumps(dict(operation='retention', **outcome)), flush=True)
+         for source in self.config['sources']:
+             sid = source['source_id']
+diff --git a/fleet_desk/projection.py b/fleet_desk/projection.py
+index 99e95a1..b31c347 100644
+--- a/fleet_desk/projection.py
++++ b/fleet_desk/projection.py
+@@ -161,7 +161,7 @@ def desk(config, source_id=None, now=None, *, current_only=False):
+                     # Filter within the active session and fetch original bytes only
+                     # for the newest record of each pool, variant and heartbeat.
+                     for cursor, raw in db.execute("""
+-                        WITH auxiliary AS (
++                        WITH auxiliary AS MATERIALIZED (
+                             SELECT id, record_id, type, observed,
+                                 COALESCE(json_extract(CAST(first_record AS TEXT), '$.payload.pool'),
+                                          json_extract(CAST(first_record AS TEXT), '$.payload.risk_pool_id')) AS pool,
+diff --git a/fleet_desk/retention.py b/fleet_desk/retention.py
+index e9ce61e..66802be 100644
+--- a/fleet_desk/retention.py
++++ b/fleet_desk/retention.py
+@@ -44,6 +44,19 @@ def prepare(db):
+     ''')
+     db.commit()
+
++    # The writer upgrades existing archives; the Reader remains query-only.
++    with db:
++        db.execute('BEGIN IMMEDIATE')
++        db.execute('''CREATE INDEX IF NOT EXISTS office_originals_scope_observed
++            ON originals(scope, observed DESC, id DESC)''')
++        db.execute('''CREATE INDEX IF NOT EXISTS office_originals_scope_type_observed
++            ON originals(scope, type, observed DESC, id DESC)''')
++        db.execute('''CREATE INDEX IF NOT EXISTS office_originals_current_session
++            ON originals(scope,
++                json_extract(CAST(first_record AS TEXT), '$.source_id'),
++                json_extract(CAST(first_record AS TEXT), '$.session_id'), type)
++            WHERE type IN ('pool_snapshot','variant_snapshot','telemetry_health')''')
++
+
+ def remember_export(db, source, receipt, header, stat):
+     if receipt['status'] != 'IMPORTED':
+diff --git a/scripts/install_windows.ps1 b/scripts/install_windows.ps1
+index 40c5e2f..902211d 100644
+--- a/scripts/install_windows.ps1
++++ b/scripts/install_windows.ps1
+@@ -65,12 +65,14 @@ foreach($item in @(@{role='collector';args=$collectArgs},@{role='reader';args=$r
+     $wrapper="@echo off`r`ncd /d $Root\app`r`n$python -u -m fleet_desk $($item.args)`r`n"
+     [IO.File]::WriteAllText("$Root\app\run-$($item.role).cmd",$wrapper,$utf8)
+ }
+-$settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
++$readerSettings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
++$collectorSettings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+ $trigger=New-ScheduledTaskTrigger -AtStartup
+ $items=@(@{name=$collectorTask;role='collector';sid='S-1-5-19'},@{name=$readerTask;role='reader';sid='S-1-5-20'})
+ foreach($item in $items){
+     $action=New-ScheduledTaskAction -Execute 'C:\Windows\System32\cmd.exe' -Argument "/d /c $Root\app\run-$($item.role).cmd" -WorkingDirectory "$Root\app"
+     $principal=New-ScheduledTaskPrincipal -UserId $item.sid -LogonType ServiceAccount -RunLevel Limited
++    $settings=if($item.role -eq 'collector'){$collectorSettings}else{$readerSettings}
+     Register-ScheduledTask -TaskName $item.name -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Mission 650: read-only Fleet Desk; no terminal control' | Out-Null
+ }
+ Start-ScheduledTask -TaskName $collectorTask
