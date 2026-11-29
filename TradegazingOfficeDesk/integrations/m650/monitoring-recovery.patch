@@ -140,17 +140,22 @@ index 40c5e2f..6736d8f 100644
  Start-ScheduledTask -TaskName $collectorTask
 diff --git a/scripts/run-collector.cmd b/scripts/run-collector.cmd
 new file mode 100644
-index 0000000..baa539d
+index 0000000..986c224
 --- /dev/null
 +++ b/scripts/run-collector.cmd
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,15 @@
 +@echo off
 +setlocal
 +cd /d "%~dp0" || exit /b 1
++set "restarts=0"
 +
 +:collect
 +"..\python\python.exe" -u -m fleet_desk --config "..\private\collector.json" collect
-+if "%ERRORLEVEL%"=="0" exit /b 0
++set "collectorExit=%ERRORLEVEL%"
++if "%collectorExit%"=="0" exit /b 0
++if %restarts% geq 3 exit /b %collectorExit%
++set /a restarts+=1 >nul
++>&2 echo Collector exited with code %collectorExit%. Restart %restarts% of 3 after 60 seconds.
 +"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 60"
 +if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
 +goto collect

@@ -10,7 +10,7 @@ $script:definition = [pscustomobject]@{
         WorkingDirectory = 'C:\FleetDesk\app'
     })
     Principal = [pscustomobject]@{ UserId = 'LOCAL SERVICE'; LogonType = 'ServiceAccount' }
-    Settings = [pscustomobject]@{ Enabled = $true; RestartCount = 0; RestartInterval = $null; StartWhenAvailable = $true }
+    Settings = [pscustomobject]@{ Enabled = $true; RestartCount = 0; RestartInterval = $null; StartWhenAvailable = $true; ExecutionTimeLimit = 'PT0S'; MultipleInstances = 'IgnoreNew' }
 }
 
 function Get-ScheduledTask($TaskName, $TaskPath) {
@@ -19,7 +19,8 @@ function Get-ScheduledTask($TaskName, $TaskPath) {
 }
 function Set-ScheduledTask($TaskName, $TaskPath, $Settings) {
     if ($TaskName -ne 'Tradegazing-FleetDesk-Collector' -or $TaskPath -ne '\') { throw 'Unexpected update target' }
-    if (-not $Settings.StartWhenAvailable -or $Settings.RestartCount -ne 3 -or $Settings.RestartInterval -ne 'PT1M') {
+    if (-not $Settings.StartWhenAvailable -or $Settings.RestartCount -ne 3 -or $Settings.RestartInterval -ne 'PT1M' -or
+        $Settings.ExecutionTimeLimit -ne 'PT0S' -or $Settings.MultipleInstances -ne 'IgnoreNew') {
         throw 'Unexpected task settings'
     }
     $script:changes++
@@ -32,14 +33,20 @@ if ($script:changes -ne 1 -or $first.restartCount -ne 3 -or $again.restartInterv
     throw 'Task update is not idempotent'
 }
 
-$script:definition.Settings.Enabled = $false
-$disabledBlocked = $false
-try { . $target } catch { $disabledBlocked = $true }
-if (-not $disabledBlocked -or $script:changes -ne 1) { throw 'Disabled task was not preserved' }
-
-$script:definition.Settings.Enabled = $true
-$script:definition.Actions[0].Arguments = '/d /c C:\FleetDesk\app\run-reader.cmd'
-$foreignBlocked = $false
-try { . $target } catch { $foreignBlocked = $true }
-if (-not $foreignBlocked -or $script:changes -ne 1) { throw 'Foreign task was not preserved' }
+function Assert-Rejected($object, $property, $replacement) {
+    $old = $object.$property
+    $blocked = $false
+    try {
+        $object.$property = $replacement
+        try { . $target } catch { $blocked = $true }
+        if (-not $blocked -or $script:changes -ne 1) { throw "Task guard failed for $property" }
+    } finally { $object.$property = $old }
+}
+Assert-Rejected $script:definition.Settings 'Enabled' $false
+Assert-Rejected $script:definition.Principal 'UserId' 'S-1-5-20'
+Assert-Rejected $script:definition.Principal 'LogonType' 'Password'
+Assert-Rejected $script:definition 'Actions' @($script:definition.Actions[0], $script:definition.Actions[0])
+Assert-Rejected $script:definition.Actions[0] 'Execute' 'C:\Windows\System32\notepad.exe'
+Assert-Rejected $script:definition.Actions[0] 'Arguments' '/d /c C:\FleetDesk\app\run-reader.cmd'
+Assert-Rejected $script:definition.Actions[0] 'WorkingDirectory' 'C:\Other'
 'Task update tests passed with mocked ScheduledTasks cmdlets.'

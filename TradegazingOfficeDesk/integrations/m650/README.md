@@ -131,8 +131,9 @@ nach `SQLITE_BUSY` oder `SQLITE_LOCKED` nach fünf Sekunden. Bereits
 committete Importe bleiben erhalten. Bei einer Sperre zwischen
 Segmentcommit und Exportquittung wird der Import idempotent
 wiederholt und die Quittung nachgetragen. Bei einem fehlerhaften
-Prozessende startet der Collector-Launcher den Prozess nach einer
-Minute erneut. Ein reguläres Prozessende beendet den Launcher.
+Prozessende startet der Collector-Launcher den Prozess bis zu dreimal
+im Minutenabstand erneut. Ein reguläres Prozessende oder der letzte
+Fehlercode beendet den Launcher.
 Der Installer setzt zusätzlich die Wiederanlaufeinstellungen für die
 Collector-Aufgabe. Im nativen VPS-Test reichten diese Einstellungen
 allein für einen Python-Exitcode 1 nicht aus.
@@ -155,18 +156,28 @@ python3 -B -m unittest discover -s tests -p test_retention.py -v
 pwsh -NoProfile -File /absoluter/pfad/test_collector_recovery.ps1
 ```
 
-Nach Betriebsfreigabe die vier aktualisierten Python-Dateien
-`__main__.py`, `collector.py`, `retention.py` und `projection.py`, den
-Collector-Launcher und die bisherige Aufgabenregistrierung vor Übernahme
-sichern. `scripts/run-collector.cmd` mit Windows-Zeilenenden als
-`C:\FleetDesk\app\run-collector.cmd` übernehmen.
-[`enable-collector-recovery.ps1`](enable-collector-recovery.ps1) aktualisiert
-am Windows-VPS die bestehende Collector-Aufgabe. Das Skript startet
-keine Aufgabe. Den Collector zuerst starten, damit er das vorhandene
-Archiv migriert. Anschließend den Reader mit der geänderten Projektion
-starten. Die reguläre Office-Übersicht liefert die Betriebsprobe.
+Nach Betriebsfreigabe
+[`activate-monitoring-recovery.ps1`](activate-monitoring-recovery.ps1)
+im Staging-Verzeichnis des VPS ausführen. Dazu gehören die vier
+aktualisierten Python-Dateien `__main__.py`, `collector.py`, `retention.py`,
+`projection.py`, `scripts/run-collector.cmd` als `run-collector.cmd`
+mit Windows-Zeilenenden, `await-indexes.py`,
+`enable-collector-recovery.ps1` und `manifest.json`. Das Manifest enthält
+den geprüften Commit und die SHA-256-Werte je Dateiname unter
+`baseline` und `patched`. Für `baseline` werden Zeilenenden zu LF
+normalisiert, für `patched` werden die übertragenen Bytes verwendet.
+
+Das Aktivierungsskript prüft die beiden konkreten Aufgaben und die
+installierten Dateiversionen. Es sichert die Ausgangsdateien und
+die Collector-Aufgabenregistrierung, stoppt beide Aufgaben und
+ersetzt auch den Launcher unter `C:\FleetDesk\app\run-collector.cmd`.
+Nach dem Start des Collectors wartet es auf die transaktionale
+Indexmigration und startet den Reader. Die reguläre Office-Übersicht
+liefert die Betriebsprobe. Die Option für den Scheduler wird als Teil
+der Aktivierung über [`enable-collector-recovery.ps1`](enable-collector-recovery.ps1)
+gesetzt.
 
 Bei einer fehlgeschlagenen Aktivierung die bisherigen Python-Dateien
-und die gesicherten Collector-Aufgabeneinstellungen vor dem Wiederanlauf
+einschließlich Launcher und die gesicherten Collector-Aufgabeneinstellungen vor dem Wiederanlauf
 zurücksetzen. Die zusätzlichen Indizes sind mit dem bisherigen Reader
 kompatibel. Sie enthalten keine eigenen fachlichen Daten.
