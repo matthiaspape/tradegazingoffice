@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+import runpy
 from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
@@ -125,6 +126,57 @@ class IncrementalRetention(unittest.TestCase):
         self.service.poll()
         self.assertEqual(db.execute('SELECT COUNT(*) FROM segments WHERE accepted_at=?',(self.old,)).fetchone(),(0,))
         self.assertGreater(self.service.next_cleanup, monotonic())
+
+    def test_full_legacy_archive_recovers_without_raising_its_budget(self):
+        self.service.close()
+        with closing(sqlite3.connect(self.path)) as legacy:
+            legacy.execute('PRAGMA auto_vacuum=NONE')
+            legacy.execute('VACUUM')
+            with legacy:
+                legacy.executemany("INSERT INTO segments VALUES('A',?,x'00',zeroblob(65536),?)",
+                                   ((str(n),self.old) for n in range(400)))
+            self.assertEqual(legacy.execute('PRAGMA auto_vacuum').fetchone(),(0,))
+        with self.assertRaisesRegex(RuntimeError, 'offline incremental-vacuum migration'):
+            Service(self.config)
+        migrate = runpy.run_path(str(Path(__file__).with_name('prepare-retention-archive.py')))['prepare']
+        backup = self.path.with_suffix('.backup')
+        migrate(self.path, backup)
+        with closing(sqlite3.connect(backup.as_uri()+'?mode=ro',uri=True)) as saved:
+            self.assertEqual(saved.execute('PRAGMA auto_vacuum').fetchone(), (0,))
+            self.assertEqual(saved.execute('SELECT count(*) FROM segments').fetchone(), (400,))
+        self.service = Service(self.config)
+        db = self.service.collector.db
+        # Stand in for the remaining headroom at the 2 GiB physical admission threshold.
+        budget = self.footprint() + 23*1024**2
+        self.config['max_database_bytes'] = budget
+        self.publish_pair(1)
+        seen = []
+        for i in range(800):
+            seen.extend(r['source_id'] for r in self.service.poll())
+            self.assertLessEqual(self.footprint(), budget)
+            if sorted(seen) == ['A','B']:
+                break
+        self.assertGreater(i,0)
+        self.assertEqual(sorted(seen),['A','B'])
+        self.assertEqual(db.execute('SELECT DISTINCT status FROM office_source_state').fetchall(),[('AVAILABLE',)])
+        self.assertEqual(self.config['max_database_bytes'],budget)
+
+    def test_restarted_polls_advance_past_permanently_skipped_export_files(self):
+        db = self.service.collector.db
+        with db:
+            db.executemany("INSERT INTO office_export_files VALUES('missing',?,?,?,0,0,0,0,?)",
+                           ((str(n),'file','data',self.old) for n in range(20)))
+            db.executemany("INSERT INTO originals(scope,record_id,fact,first_record,type,observed,accepted_at) "
+                           "VALUES('archive',?,x'00',x'00','incident_event','stamp',?)",
+                           ((str(n),self.old) for n in range(200)))
+        for count in (72,0):
+            self.service.close()
+            self.service = Service(self.config)
+            self.service.poll()
+            db = self.service.collector.db
+            self.assertEqual(db.execute('SELECT count(*) FROM originals').fetchone(),(count,))
+        self.assertEqual(db.execute("SELECT value FROM office_retention_state WHERE key='cursor_floor'").fetchone(),('200',))
+        self.assertIsNone(db.execute("SELECT value FROM office_retention_state WHERE key='export_after'").fetchone())
 
     def test_actual_budget_gate_keeps_pending_file_and_resumes(self):
         self.publish_pair(1)

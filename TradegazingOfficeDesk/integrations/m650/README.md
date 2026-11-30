@@ -212,9 +212,23 @@ Schreibjournals begrenzt SQLite dessen zurückbehaltene Größe auf 16 MiB.
 Ein aktiver Leser kann die Wiederverwendung verzögern. Die
 Importgrenze berücksichtigt weiterhin die tatsächlichen Archivdateien
 und die 24 MiB Reserve. Der Collector legt vier zusätzliche Altersindizes
-beim Start an. Die Dateien für den VPS sind `fleet_desk/collector.py` und
-`fleet_desk/retention.py`. Für einen Rückbau können beide vorherigen Dateien
-gemeinsam wiederhergestellt werden. Die Altersindizes sind abwärtskompatibel.
+beim Start an. Die Codeänderungen betreffen `fleet_desk/__main__.py`,
+`collector.py`, `retention.py` und `vendor/telemetry.py`. Den Patch nach der
+Übernahme des gebundenen Vendor-Quellstands anwenden. Unter Speicherdruck
+gibt SQLite pro Poll bis zu 128 freie Seiten an das Dateisystem zurück.
+Die reguläre Größenprüfung umfasst alle physischen Archivdateien.
+
+Ein bestehendes Archiv ohne inkrementellen Auto-Vacuum-Modus braucht
+einmalig ein Wartungsfenster. Nur den Collector anhalten und das
+[Migrationsskript](prepare-retention-archive.py) mit dem Archivpfad und
+einem neuen privaten Sicherungspfad auf demselben Volume ausführen. Es
+sichert einen konsistenten SQLite-Stand, stellt das Archiv innerhalb
+einer SQLite-Transaktion um und aktiviert den WAL-Modus für den Betrieb.
+Während des Umbaus können Flottenabfragen warten. Die vier Code-Dateien
+als gemeinsamen Stand installieren und den Collector starten. Für einen
+Code-Rückbau das aktuelle Archiv beibehalten, damit seit dem Start
+eingegangene Lieferungen erhalten bleiben. Das Dateiformat und die
+zusätzlichen Indizes sind mit dem vorherigen Collector kompatibel.
 
 Der [Lasttest](test_incremental_retention.py) verwendet ausschließlich
 synthetische Daten und die reguläre Poll-Methode. Aus dem gepatchten
