@@ -239,3 +239,21 @@ PYTHONPATH="$PWD:$PWD/tests" python3 -B /absoluter/pfad/test_incremental_retenti
 ```
 
 [Office-Mission 28](http://127.0.0.1:43120/missions/851ea616-f273-4d36-8f4d-a0dce561dbed)
+
+Am 30.11.2026 wurde `3628a99` nach Nutzerfreigabe auf dem VPS
+aktiviert. Die vorherige Bereinigung war beim Stop des Collectors um
+17:25 MEZ abgeschlossen. Die SQLite-Sicherung liegt im privaten
+Staging unter `office-m28-3628a99/history-before.sqlite`, die vorherigen
+Programmdateien unter `office-m28-3628a99/code-before`. Eine temporäre
+Sperre beim Wechsel des Journalmodus erforderte einen erneuten Versuch.
+Die Archivumstellung war um 17:27:31 abgeschlossen. Der Collector
+startete um 17:27:46. Der Reader lief durch. Die normale Office-Übersicht
+zeigte um 17:32:14 VPS-Health, NOVA (Messung 17:31:17) und Aurora
+(Messung 17:30:40) als aktuell.
+
+Der lokale Lasttest mit 841 MiB Spitzenbelegung und 901 Polls nahm in
+jedem Poll Pakete beider Quellen an. Der längste Poll dauerte 24 ms.
+Ein separater Grenztest belegte den Wiederanlauf nach der Budgetsperre
+bei gleichbleibendem Limit. Claude gab die drei Kriterien in Review
+`511d821d4b17479bb0f08acbc7c64fbc` frei. Paket-SHA-256
+`5813142c53b6c5458dc35d9917597d019312267a7a4c79f6703202d61eb29bf1`.
