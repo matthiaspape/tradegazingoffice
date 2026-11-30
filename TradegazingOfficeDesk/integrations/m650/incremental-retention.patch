@@ -1,0 +1,259 @@
+diff --git a/fleet_desk/collector.py b/fleet_desk/collector.py
+index 8005c23..b579742 100644
+--- a/fleet_desk/collector.py
++++ b/fleet_desk/collector.py
+@@ -30,6 +30,9 @@ class Service:
+                 source TEXT PRIMARY KEY, status TEXT, checked TEXT, reason TEXT);
+         ''')
+         retention.prepare(self.collector.db)
++        # Limit the retained WAL on natural reuse after a completed checkpoint.
++        self.collector.db.execute('PRAGMA journal_size_limit=16777216')
++        self.cleanup_batches = None
+         self.next_cleanup = 0
+ 
+     def close(self):
+@@ -38,10 +41,6 @@ class Service:
+     def poll(self):
+         results = []
+         db = self.collector.db
+-        if self.config.get('retention') and time.monotonic() >= self.next_cleanup:
+-            outcome = retention.cleanup(self.config, db)
+-            self.next_cleanup = time.monotonic() + 86400
+-            print(json.dumps(dict(operation='retention', **outcome)), flush=True)
+         for source in self.config['sources']:
+             sid = source['source_id']
+             status, reason = 'AVAILABLE', None
+@@ -79,4 +78,17 @@ class Service:
+             with db:
+                 db.execute('INSERT OR REPLACE INTO office_source_state VALUES(?,?,?,?)',
+                            (sid, status, utc_now(), reason))
++        if self.config.get('retention') and time.monotonic() >= self.next_cleanup:
++            if self.cleanup_batches is None:
++                self.cleanup_batches = retention.cleanup_batches(self.config, db)
++            try:
++                next(self.cleanup_batches)
++            except StopIteration as done:
++                self.cleanup_batches = None
++                self.next_cleanup = time.monotonic() + 86400
++                print(json.dumps(dict(operation='retention', **done.value)), flush=True)
++            except Exception:
++                # A failed generator is closed. Recalculate from committed state on retry.
++                self.cleanup_batches = None
++                raise
+         return results
+diff --git a/fleet_desk/retention.py b/fleet_desk/retention.py
+index 66802be..4a79418 100644
+--- a/fleet_desk/retention.py
++++ b/fleet_desk/retention.py
+@@ -1,7 +1,6 @@
+ """Seven-day retention, confined to Collector stores and explicitly owned paths."""
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+-import sqlite3
+ 
+ 
+ class CursorExpired(ValueError):
+@@ -47,6 +46,12 @@ def prepare(db):
+     # The writer upgrades existing archives; the Reader remains query-only.
+     with db:
+         db.execute('BEGIN IMMEDIATE')
++        for table in ('segments', 'quarantine'):
++            db.execute(f'CREATE INDEX IF NOT EXISTS office_{table}_age ON {table}(accepted_at)')
++        db.execute('''CREATE INDEX IF NOT EXISTS office_export_age
++            ON office_export_files(accepted_at,source,segment_hash)''')
++        db.execute('''CREATE INDEX IF NOT EXISTS office_receipts_age
++            ON delivery_receipts(received_at_utc)''')
+         db.execute('''CREATE INDEX IF NOT EXISTS office_originals_scope_observed
+             ON originals(scope, observed DESC, id DESC)''')
+         db.execute('''CREATE INDEX IF NOT EXISTS office_originals_scope_type_observed
+@@ -85,7 +90,8 @@ def owned_directory(path, managed):
+             and path.resolve().is_relative_to(managed.resolve()))
+ 
+ 
+-def cleanup(config, db, now=None):
++def cleanup_batches(config, db, now=None):
++    """Yield only between committed batches. No cursor or transaction spans an import."""
+     policy = config['retention']
+     now = now or datetime.now(timezone.utc)
+     cutoff = now - timedelta(days=policy['days'])
+@@ -99,7 +105,11 @@ def cleanup(config, db, now=None):
+             folder = logs / role
+             if not owned_directory(folder, managed) or not folder.is_dir():
+                 continue
+-            for path in folder.glob('*.log'):
++            for index, path in enumerate(folder.glob('*.log')):
++                if index and index % 16 == 0:
++                    yield
++                    if not owned_directory(folder, managed):
++                        break
+                 try:
+                     if not linked(path) and path.is_file() and path.stat().st_mtime < cutoff.timestamp():
+                         path.unlink()
+@@ -108,57 +118,81 @@ def cleanup(config, db, now=None):
+                     result['errors'] += 1
+     roots = {s['source_id']: Path(s['export_root']) for s in config['sources']}
+     allowed = {str(Path(p).resolve()) for p in policy['export_roots']}
+-    for row in db.execute('''SELECT source,segment_hash,header_name,data_name,header_mtime,header_size,
+-                            data_mtime,data_size FROM office_export_files WHERE accepted_at<?''', (cutoff_sql,)).fetchall():
+-        source, digest, hn, dn, hm, hs, dm, ds = row
+-        root = roots.get(source)
+-        if root is None or not owned_directory(root, managed) or str(root.resolve()) not in allowed:
+-            continue
+-        if not all(isinstance(n, str) and Path(n).name == n and n not in ('.', '..') for n in (hn, dn)):
+-            continue
+-        paths = [(root / hn, hm, hs), (root / dn, dm, ds)]
+-        try:
+-            # Changed/replaced producer files are unacknowledged and stay intact.
+-            safe = True
+-            for path, mtime, size in paths:
+-                if linked(path):
+-                    safe = False
+-                    break
+-                if path.exists():
+-                    st = path.stat()
+-                    if (st.st_mtime_ns, st.st_size) != (mtime, size):
++    after = ('', '', '')
++    while True:
++        rows = db.execute('''SELECT accepted_at,source,segment_hash,header_name,data_name,
++            header_mtime,header_size,data_mtime,data_size FROM office_export_files
++            WHERE (accepted_at,source,segment_hash) > (?,?,?) AND accepted_at < ?
++            ORDER BY accepted_at,source,segment_hash LIMIT 16''', (*after, cutoff_sql)).fetchall()
++        for accepted, source, digest, hn, dn, hm, hs, dm, ds in rows:
++            root = roots.get(source)
++            if root is None or not owned_directory(root, managed) or str(root.resolve()) not in allowed:
++                continue
++            if not all(isinstance(n, str) and Path(n).name == n and n not in ('.', '..') for n in (hn, dn)):
++                continue
++            paths = [(root / hn, hm, hs), (root / dn, dm, ds)]
++            try:
++                # Changed/replaced producer files are unacknowledged and stay intact.
++                safe = True
++                for path, mtime, size in paths:
++                    if linked(path):
+                         safe = False
+                         break
+-            if not safe:
+-                continue
+-            for path, _, _ in paths:
+-                if path.exists():
+-                    path.unlink()
+-                    result['export_files'] += 1
+-            with db:
+-                db.execute('DELETE FROM office_export_files WHERE source=? AND segment_hash=?', (source, digest))
+-        except OSError:
+-            result['errors'] += 1
+-    with db:
+-        floor = db.execute('SELECT MAX(id) FROM originals WHERE accepted_at<?', (cutoff_sql,)).fetchone()[0]
+-        if floor is not None:
+-            previous = db.execute("SELECT value FROM office_retention_state WHERE key='cursor_floor'").fetchone()
+-            db.execute("INSERT OR REPLACE INTO office_retention_state VALUES('cursor_floor',?)",
+-                       (str(max(floor, int(previous[0]) if previous else 0)),))
+-        for table in ('originals', 'segments', 'quarantine'):
+-            result[table] = db.execute('DELETE FROM '+table+' WHERE accepted_at<?', (cutoff_sql,)).rowcount
+-        # Stream progress survives expiry. Historical payloads and receipts do not.
+-        db.execute('''DELETE FROM deliveries WHERE EXISTS (SELECT 1 FROM delivery_receipts r
+-            WHERE r.source=deliveries.source AND r.session=deliveries.session AND r.stream=deliveries.stream
+-              AND r.sequence=deliveries.sequence AND r.received_at_utc<?)''', (cutoff.isoformat().replace('+00:00','Z'),))
+-        db.execute('DELETE FROM delivery_receipts WHERE received_at_utc<?', (cutoff.isoformat().replace('+00:00','Z'),))
+-    # VACUUM releases unused file space; all live public IDs are explicit PRIMARY KEYs.
+-    # If another connection is busy, retain the committed deletion and try next day.
+-    if db.execute('PRAGMA freelist_count').fetchone()[0] > 0:
++                    if path.exists():
++                        st = path.stat()
++                        if (st.st_mtime_ns, st.st_size) != (mtime, size):
++                            safe = False
++                            break
++                if not safe:
++                    continue
++                for path, _, _ in paths:
++                    if path.exists():
++                        path.unlink()
++                        result['export_files'] += 1
++                with db:
++                    db.execute('DELETE FROM office_export_files WHERE source=? AND segment_hash=?', (source, digest))
++            except OSError:
++                result['errors'] += 1
++        if len(rows) < 16:
++            break
++        after = rows[-1][:3]
++        yield
++
++    cutoff_iso = cutoff.isoformat().replace('+00:00', 'Z')
++    limits = {'originals': 128, 'segments': 2, 'quarantine': 64}
++    while True:
++        more = False
++        with db:
++            db.execute('BEGIN IMMEDIATE')
++            for table, limit in limits.items():
++                ids = db.execute(f'SELECT rowid FROM {table} WHERE accepted_at<? '
++                                 'ORDER BY accepted_at,rowid LIMIT ?', (cutoff_sql, limit)).fetchall()
++                if not ids:
++                    continue
++                if table == 'originals':
++                    floor = str(max(row[0] for row in ids))
++                    db.execute('''INSERT INTO office_retention_state(key,value) VALUES('cursor_floor',?)
++                        ON CONFLICT(key) DO UPDATE SET value=excluded.value
++                        WHERE CAST(value AS INTEGER)<CAST(excluded.value AS INTEGER)''', (floor,))
++                db.executemany(f'DELETE FROM {table} WHERE rowid=?', ids)
++                result[table] += len(ids)
++                more |= len(ids) == limit
++
++            receipts = db.execute('''SELECT rowid,source,session,stream,sequence FROM delivery_receipts
++                WHERE received_at_utc<? ORDER BY received_at_utc,rowid LIMIT 128''', (cutoff_iso,)).fetchall()
++            db.executemany('''DELETE FROM deliveries WHERE source=? AND session=? AND stream=?
++                               AND sequence=?''', (r[1:] for r in receipts))
++            db.executemany('DELETE FROM delivery_receipts WHERE rowid=?', ((r[0],) for r in receipts))
++        if not more and len(receipts) < 128:
++            return result
++        yield
++
++
++def cleanup(config, db, now=None):
++    """Drain the same bounded transactions for synchronous maintenance callers."""
++    batches = cleanup_batches(config, db, now)
++    while True:
+         try:
+-            db.execute('VACUUM')
+-            result['compacted'] = True
+-        except sqlite3.OperationalError:
+-            result['compacted'] = False
+-            result['errors'] += 1
+-    return result
++            next(batches)
++        except StopIteration as done:
++            return done.value
+diff --git a/tests/test_retention.py b/tests/test_retention.py
+index e6c8723..9eb0d05 100644
+--- a/tests/test_retention.py
++++ b/tests/test_retention.py
+@@ -101,6 +101,7 @@ class RetentionTests(unittest.TestCase):
+         db.executescript('''CREATE TABLE originals(id INTEGER PRIMARY KEY,scope TEXT,record_id TEXT,fact BLOB,first_record BLOB,type TEXT,observed TEXT,UNIQUE(scope,record_id));
+             INSERT INTO originals VALUES(42,'s','r',x'00',x'00','t','2020');
+             CREATE TABLE segments(source TEXT,segment_hash TEXT,header BLOB,raw BLOB);
++            CREATE TABLE delivery_receipts(received_at_utc TEXT);
+             CREATE TABLE quarantine(id INTEGER PRIMARY KEY,source TEXT,header_path TEXT,reason TEXT);''')
+         prepare(db)
+         self.assertEqual(db.execute('SELECT id FROM originals').fetchone()[0],42)
+@@ -111,14 +112,20 @@ class RetentionTests(unittest.TestCase):
+         prepare(db)  # Repeat startup must not rebuild or reset the counter.
+         self.assertEqual(db.execute('SELECT id FROM originals').fetchone()[0],43)
+ 
+-    def test_database_compaction_releases_expired_raw_storage(self):
++    def test_expired_raw_storage_is_reused_by_the_next_segment(self):
+         db=self.service.collector.db
+         with db:
+             db.execute("INSERT INTO segments(source,segment_hash,header,raw,accepted_at) VALUES('A','large',x'00',?,?)",(bytes(2*1024**2),self.old))
+         before=db.execute('PRAGMA page_count').fetchone()[0]
+         result=cleanup(self.config,db,self.now)
+         after=db.execute('PRAGMA page_count').fetchone()[0]
+-        self.assertTrue(result['compacted']);self.assertLess(after,before/2)
++        self.assertEqual(result['segments'], 1)
++        self.assertEqual(after, before)
++        self.assertGreater(db.execute('PRAGMA freelist_count').fetchone()[0], before // 2)
++        with db:
++            db.execute("INSERT INTO segments(source,segment_hash,header,raw) VALUES('A','new',x'00',?)",
++                       (bytes(2*1024**2),))
++        self.assertLessEqual(db.execute('PRAGMA page_count').fetchone()[0], before + 2)
+ 
+     def test_daily_logs_close_their_files_and_health_keeps_only_seven_days(self):
+         log=DailyLog(self.logs/'collector');log.write('native log\n')

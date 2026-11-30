@@ -193,3 +193,35 @@ CHANGES_REQUESTED (OFFICE-BUG-0051, MITTEL). Die Rücksetzdateien und
 die vorherige Collector-Aufgabenregistrierung liegen im Windows-Staging
 unter `office-m26-10c9747-20261129T141749Z/rollback`.
 [Office-Mission 26](http://127.0.0.1:43120/missions/6b3ea735-0ae2-4d35-93db-90040e4d95c6)
+
+### Office-Mission 28 · Archivbereinigung im Collector
+
+Der [Folgepatch](incremental-retention.patch) setzt auf dem Stand von
+Mission 26 auf. Beide Quellen erhalten bei jedem Poll zuerst Gelegenheit
+zum Import. Anschließend bearbeitet der Collector einen Teil der täglichen
+Sieben-Tage-Bereinigung. Er löscht je Datenbanktransaktion höchstens 128
+Originale, zwei Rohsegmente, 64 Quarantäneeinträge und 128 Lieferungen mit
+ihren Quittungen. Die Cursorgrenze wird zusammen mit den Originalen
+fortgeschrieben. Die Dateibereinigung blättert durch jeweils 16 Quittungen
+und prüft weiterhin Verzeichnis, Dateigröße und Änderungszeit. Bei einem
+Neustart ermittelt der Collector die verbleibende Arbeit aus dem Archiv.
+
+SQLite verwendet frei gewordene Seiten für neue Importe. Das vollständige
+`VACUUM` entfällt. Beim natürlichen Zurücksetzen des abgeschlossenen
+Schreibjournals begrenzt SQLite dessen zurückbehaltene Größe auf 16 MiB.
+Ein aktiver Leser kann die Wiederverwendung verzögern. Die
+Importgrenze berücksichtigt weiterhin die tatsächlichen Archivdateien
+und die 24 MiB Reserve. Der Collector legt vier zusätzliche Altersindizes
+beim Start an. Die Dateien für den VPS sind `fleet_desk/collector.py` und
+`fleet_desk/retention.py`. Für einen Rückbau können beide vorherigen Dateien
+gemeinsam wiederhergestellt werden. Die Altersindizes sind abwärtskompatibel.
+
+Der [Lasttest](test_incremental_retention.py) verwendet ausschließlich
+synthetische Daten und die reguläre Poll-Methode. Aus dem gepatchten
+M650-Arbeitsverzeichnis ausführen:
+
+```sh
+PYTHONPATH="$PWD:$PWD/tests" python3 -B /absoluter/pfad/test_incremental_retention.py -v
+```
+
+[Office-Mission 28](http://127.0.0.1:43120/missions/851ea616-f273-4d36-8f4d-a0dce561dbed)
