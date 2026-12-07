@@ -1,0 +1,20 @@
+{
+  "mission": 29,
+  "bug": "OFFICE-BUG-0053",
+  "mode": "NATIVE",
+  "slot": 1,
+  "account_suffix": "9901",
+  "deployment_id": "nova-ohne-btc-f6ec8aaf",
+  "source_id": "nova-slot1-ftmo-forward",
+  "previous_demo_last_observed_utc": "2026-12-07T18:34:01Z",
+  "monitoring_config_reloaded_utc": "2026-12-07T21:16:39Z",
+  "desk_checked_utc": "2026-12-07T21:21:02+00:00",
+  "desk_observed_utc": "2026-12-07T21:20:09.000Z",
+  "fleet": "NOVA",
+  "subtitle": "Challenge-Dauer · FTMO Swing · Slot 1 · 80.000 €",
+  "freshness": "CURRENT",
+  "ea_status": "RUNNING",
+  "currency": "EUR",
+  "account_balance": "80000",
+  "account_equity": "80000"
+}
