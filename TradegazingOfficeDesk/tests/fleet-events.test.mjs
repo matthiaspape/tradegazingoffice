@@ -151,11 +151,11 @@ test('production reader pulls events beside the account refresh without delaying
  const desk={accounts:[{...scope,observed_at:at(-30),position_mode:'HEDGING',account:{equity:'1'}}]},health={host_id:'vps',windows:[]};
  const reader=createReader({clock:()=>now,events:true,readToken:()=> 'fake-test-key-does-not-authorize-anywhere',fetcher:async url=>{
   urls.push(String(url));
-  if(String(url).includes('/v1/events')){await gate;return Response.json({observations:observations([deal(1,'10',0,0,'0.01','1','0',1),deal(2,'10',1,1,'0.01','2','1',2)]),next_cursor:'2'});}
+  if(String(url).includes('/v1/journal')){await gate;return Response.json({observations:observations([deal(1,'10',0,0,'0.01','1','0',1),deal(2,'10',1,1,'0.01','2','1',2)]),next_cursor:'2'});}
   return Response.json(String(url).includes('health')?health:desk);}});
  const first=await reader([host]);
  assert.equal(first.hosts[0].fleets[0].eventsState,'LOADING');
- assert(urls.some(u=>u.includes('/v1/events?after=0&limit=1000')));
+ assert(urls.some(u=>u.includes('/v1/journal?after=0&limit=1000')));
  release();await new Promise(r=>setTimeout(r,5));
  const second=await reader([host]);
  assert.equal(second.hosts[0].fleets[0].eventsState,'AVAILABLE');assert.equal(second.hosts[0].fleets[0].history.length,1);
@@ -209,4 +209,15 @@ test('an expired recovery cursor restarts the recovery at zero and keeps the acc
  cursor=200n;await pullEvents(store,async()=>{cursor+=1n;return {observations:[],next_cursor:cursor.toString()};},()=>now);
  for(let i=0;i<EVENT_LIMITS.failuresBeforeReread;i++)await assert.rejects(pullEvents(store,async()=>{throw new Error('503');},()=>now));
  assert.equal(store.recovery.cursor,'0');assert.equal(store.journal,accepted);assert.equal(scopedEvents(store,binding,now).deals.length,1);
+});
+
+test('archive notices are scoped, show remaining allowance and mark stale readings',()=>{
+ const show=(level,status,extra={},native='vps')=>projectHost(host,{
+  desk:{host_id:native,accounts:[],archive:{level,remaining:3145728},imports:[{status}]},
+  health:{host_id:'vps'}},now,{split:true,...extra}).attention.join(' ');
+ assert.match(show('WARNING'),/Warnung.*3 MiB/);
+ assert.match(show('CRITICAL',null,{deskFailed:true}),/Letzter Stand.*Kritisch/);
+ assert.match(show('OK','BUFFER_LIMIT'),/Archiv voll/);
+ assert.doesNotMatch(show('OK'),/Archiv/);
+ assert.doesNotMatch(show('WARNING',null,{},'foreign'),/Archiv/);
 });

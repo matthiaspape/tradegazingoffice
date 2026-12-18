@@ -173,6 +173,17 @@ export function projectHost(host, bundle, now, transport = {}, store = null) {
   const health = healthModel(valid ? bundle.health : {}, now);
   const deskValid = transport.split ? bundle?.desk?.host_id === host.native_host_id : valid;
   const deskOffline = !deskValid || transport.failed === true || transport.deskFailed === true || bundle?.desk?.connection?.state === 'STALE';
+  if (deskValid) {
+    const budget = bundle.desk?.archive;
+    const stopped = items(bundle.desk?.imports).some(row=>row?.status==='BUFFER_LIMIT');
+    const prefix = deskOffline ? 'Letzter Stand · ' : '';
+    if (stopped || budget?.level === 'BLOCKED') {
+      health.attention.push(prefix+'Collector-Archiv voll. Neue Exporte können beim Erzeuger liegen bleiben.');
+    } else if (['WARNING','CRITICAL'].includes(budget?.level) && Number.isSafeInteger(budget.remaining) && budget.remaining >= 0) {
+      const label = budget.level === 'CRITICAL' ? 'Kritisch' : 'Warnung';
+      health.attention.push(prefix+label+' · Collector-Archiv hat noch '+Math.floor(budget.remaining/1048576)+' MiB bis zur Importsperre.');
+    }
+  }
   const healthOffline = !valid || transport.failed === true || transport.healthFailed === true || bundle?.health?.connection?.state === 'STALE'
     || (!transport.split && deskOffline);
   return {

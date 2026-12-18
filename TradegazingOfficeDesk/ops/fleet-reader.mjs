@@ -112,7 +112,7 @@ export function createReader({fetcher=fetch, clock=Date.now, cache=new Map(), re
       // Journal catch-up is requested by fleet detail and runs independently of live figures.
       entry.eventsPending=Promise.resolve().then(()=>{
         const token=readToken(host.token_file);
-        const url=after=>new URL(`/v1/events?after=${after}&limit=${EVENT_LIMITS.page}`,host.endpoint);
+        const url=after=>new URL(`/v1/journal?after=${after}&limit=${EVENT_LIMITS.page}`,host.endpoint);
         return pullEvents(entry.events,after=>fetchJson(url(after),token,fetcher),clock);
       }).catch(()=>{entry.events.failed=true;}).finally(()=>{entry.eventsPending=null;});
     }

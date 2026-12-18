@@ -1,4 +1,4 @@
-// Incremental M650 event journal (/v1/events), read server-side with the host token.
+// Incremental M650 event journal (/v1/journal), read server-side with the host token.
 // Only desk-relevant originals are kept, bounded per host and limited to the reader's
 // seven-day retention. The M650 correction contract applies as in projection.corrected():
 // explicit supersession, and VERSIONED_BY_PAYLOAD_HASH versions keyed by logical_record_id.
