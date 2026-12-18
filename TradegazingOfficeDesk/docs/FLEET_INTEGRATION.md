@@ -96,3 +96,7 @@ Der isolierte Browserlauf prüfte native Quelle, Demo, beide Detailseiten, Karte
 Bestehende unveränderte M6-/M650-Abnahmen werden übernommen. Das [unabhängige Dreamteam-Ergebnis](FLEET_INTEGRATION_REVIEW.md) beschreibt den tatsächlichen Paketumfang und offene Befunde. Keine native EA-, Windows-Last-, Retention- oder vollständige ACL-Neuabnahme aus diesen Office-Prüfungen ableiten.
 
 Bekannter neuer Nebenbefund **OFFICE-BUG-0030, NIEDRIG**: Die dekorative Demo-Zeitreihe endet leicht versetzt zur fiktiven Equitykachel. Eintritt im Demopfad sicher, keine native Messung betroffen. Gemäß Nutzerpriorisierung zurückgestellt; kein Blocker für die echte Anbindung. Historische M7-Befunde bleiben an ihren statischen Konzept-/Vorschaukontext gebunden; die neue Laufzeit übernimmt unter anderem zugängliche Kartenlinks, tatsächliche Health-Verlaufsmapping/Sessions und getrennte Native-/Demo-Routen.
+
+## Entwicklung · kompakter Journalabruf
+
+Der Office-Client benötigt den neuen Mac- und VPS-Reader für GET /v1/journal. Die bestehende Detailansicht nutzt dieselben Cursor und behält bei einem Fehler den letzten bestätigten Stand. Die allgemeine Übersicht startet keinen Journalabruf. Der aktuelle Flottenstand kann zusätzlich eine Archivreserve melden. Die vorhandene Hinweisliste zeigt Warnungen ab 85 %, kritische Auslastung ab 95 % und eine Importsperre. Ein fehlender Wert bleibt unbekannt. Die bisherige Health-Aktualisierung läuft getrennt weiter. Erst Reader, dann Office aktivieren. Kein produktiver Rollout im Entwicklungsauftrag.

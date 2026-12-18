@@ -776,3 +776,7 @@ Preise, Tarifgrenzen, Bankfeeds, API-Rechte und Client-Funktionen können sich �
 ### Ergänzung vom 25.11.2026 zur Fleet-Control-Datenkette
 
 Der produktive Office Desk nutzt unabhängige aktuelle Lesewege für Flottenzustand und VPS-Health. Der Chart lädt das angeforderte Fenster bei Bedarf vollständig und danach Änderungen über einen Cursor. Die Zuordnung des Flotteneinsatzes bindet den Office-Cursor. Der vorhandene M650-Collector und dessen Aufbewahrung liefern weiterhin die Originaldaten. [Schnittstellen und Betriebsbeleg](TradegazingOfficeDesk/integrations/m650/README.md).
+
+### Fleet Control · Journal und Archivreserve
+
+Der neue [Office-Leseanschluss](TradegazingOfficeDesk/docs/FLEET_INTEGRATION.md) verwendet ein serverseitig gefiltertes Journal und zeigt die Archivreserve bei knapper Kapazität an. Die getrennte Installation der Reader ist Voraussetzung für die Aktivierung.

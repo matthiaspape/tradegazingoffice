@@ -78,3 +78,7 @@ Als spätere Ausbaustufe ist ein privates Dashboard gewünscht. Für das möglic
 Dieses Repository enthält Quellcode, Dokumentation und bereinigte Beispiele. Zugangsdaten, echte Kontoauszüge, Rechnungen, persönliche Verträge und Laufzeitdaten werden in einer getrennten geschützten Ablage verwahrt. Die `.gitignore` unterstützt diese Trennung, ersetzt aber keine Prüfung vor jedem Commit.
 
 Backoffice-Grundlagen: 03.10.2026; Fleet-Control-Desk-Konzept und lokales Office-Projektmanagement ergänzt am 04.11.2026. Ausführliche Quellen und offene Punkte stehen in den verlinkten Unterlagen. Eine produktive Backoffice-/Tradinganbindung und deren Produktionslaufzeit sind weiterhin offen.
+
+### Fleet Control · Journal und Archivreserve
+
+Der neue [Office-Leseanschluss](TradegazingOfficeDesk/docs/FLEET_INTEGRATION.md) verwendet ein serverseitig gefiltertes Journal und zeigt die Archivreserve bei knapper Kapazität an. Die getrennte Installation der Reader ist Voraussetzung für die Aktivierung.
